@@ -38,3 +38,18 @@ playground/eval
 experiments/pissa/pissa-dataset
 
 condaenv.*
+
+# Local StelLA training outputs
+/results_fine-tune/*/*
+!/results_fine-tune/*/run_config.json
+!/results_fine-tune/*/run_summary.json
+
+# Raw Kaggle evaluation exports
+/results*/__results___files/
+/results_eval/stella_evaluation_*/benchmark/predictions/
+/results_eval/stella_evaluation_*/figures/
+!/results_eval/stella_evaluation_*/benchmark/eval_config.json
+!/results_eval/stella_evaluation_*/benchmark/evaluation_summary.json
+
+# Full checkpoint diagnostics
+/results/stella_checkpoint_*_analysis/
