@@ -1,0 +1,18 @@
+{
+  "steps_completed": 31932,
+  "steps_planned": 31932,
+  "best_checkpoint": "checkpoint-31800",
+  "best_validation_loss": 0.8544369339942932,
+  "training_seconds": 22095.902959568,
+  "stopped_for_time": false,
+  "parameter_counts": {
+    "trainable": 56786944,
+    "total": 8087048192
+  },
+  "status": "completed",
+  "wall_seconds": 22228.513560718002,
+  "mode": "full",
+  "diagnostics_seconds": 38.48132903999499,
+  "resume_step": 0,
+  "adapter_sha256": "f81d2e5cbdf974747a7e1baa5178063185cba72c576ce9460e56c06e339998fd"
+}

@@ -1,0 +1,59 @@
+{
+  "status": "completed",
+  "mode": "full",
+  "source_run": "stella_full_seed42_diagnostics_20261127_150759_574469",
+  "evaluated": 22419,
+  "planned": 22419,
+  "evaluation_wall_seconds": 4143.03,
+  "benchmarks": {
+    "boolq": {
+      "planned": 3270,
+      "evaluated": 3270,
+      "correct": 2507,
+      "accuracy_percent": 76.66666666666667
+    },
+    "piqa": {
+      "planned": 1838,
+      "evaluated": 1838,
+      "correct": 1637,
+      "accuracy_percent": 89.06420021762786
+    },
+    "social_i_qa": {
+      "planned": 1954,
+      "evaluated": 1954,
+      "correct": 1595,
+      "accuracy_percent": 81.62743091095189
+    },
+    "hellaswag": {
+      "planned": 10042,
+      "evaluated": 10042,
+      "correct": 9695,
+      "accuracy_percent": 96.54451304521012
+    },
+    "winogrande": {
+      "planned": 1267,
+      "evaluated": 1267,
+      "correct": 1114,
+      "accuracy_percent": 87.92423046566692
+    },
+    "ARC-Challenge": {
+      "planned": 1172,
+      "evaluated": 1172,
+      "correct": 966,
+      "accuracy_percent": 82.42320819112628
+    },
+    "ARC-Easy": {
+      "planned": 2376,
+      "evaluated": 2376,
+      "correct": 2195,
+      "accuracy_percent": 92.38215488215488
+    },
+    "openbookqa": {
+      "planned": 500,
+      "evaluated": 500,
+      "correct": 432,
+      "accuracy_percent": 86.4
+    }
+  },
+  "macro_accuracy_percent": 86.62905054742558
+}
