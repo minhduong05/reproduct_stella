@@ -9,6 +9,7 @@
 
 import os
 import sys
+from typing import Optional
 
 import fire
 import torch
@@ -66,6 +67,12 @@ def train(
     train_on_inputs: bool = True,  # if False, masks out inputs in loss
     group_by_length: bool = False,  # faster, but produces an odd training loss curve
     resume_from_checkpoint: str = None,  # either training checkpoint or final adapter
+    seed: Optional[int] = None,
+    local_files_only: bool = False,
+    report_to: Optional[str] = None,
+    callbacks: Optional[list[transformers.TrainerCallback]] = None,
+    diagnostics=None,
+    trainer_checkpoint: Optional[str] = None,
 ):
     print(
         f"Finetuning model with params:\n"
@@ -103,8 +110,11 @@ def train(
         f"merge: {merge}\n"
         f"bf16: {bf16}\n"
         f"fp16: {fp16}\n"
+        f"seed: {seed}\n"
     )
     os.environ['TOKENIZERS_PARALLELISM'] = 'false'
+    if seed is not None:
+        transformers.set_seed(seed)
     torch.cuda.empty_cache()
 
     assert base_model, "Please specify a --base_model, e.g. --base_model='decapoda-research/llama-7b-hf'"
@@ -121,10 +131,13 @@ def train(
         base_model,
         torch_dtype=torch.bfloat16 if bf16 else torch.float16,
         device_map=device_map,
-        trust_remote_code=True,
+        trust_remote_code=not local_files_only,
+        local_files_only=local_files_only,
     )
 
-    if model.config.model_type == 'llama':
+    if local_files_only:
+        tokenizer = AutoTokenizer.from_pretrained(base_model, local_files_only=True)
+    elif model.config.model_type == 'llama':
         # Due to the name of transformers' LlamaTokenizer, we have to do this
         # need to handle llama 3 separately
         if 'Llama-3' in base_model:
@@ -223,6 +236,8 @@ def train(
         )
     else:
         raise NotImplementedError
+    if diagnostics is not None:
+        diagnostics.capture_pretrained(model, config)
     model = get_peft_model(model, config)
     print(model)
 
@@ -251,11 +266,13 @@ def train(
 
     if val_set_size > 0:
         train_val = data['train'].train_test_split(test_size=val_set_size, shuffle=True, seed=42)
-        train_data = train_val['train'].shuffle().map(generate_and_tokenize_prompt)
-        val_data = train_val['test'].shuffle().map(generate_and_tokenize_prompt)
+        train_data = train_val['train'].shuffle(seed=seed).map(generate_and_tokenize_prompt)
+        val_data = train_val['test'].shuffle(seed=seed).map(generate_and_tokenize_prompt)
     else:
-        train_data = data['train'].shuffle().map(generate_and_tokenize_prompt)
+        train_data = data['train'].shuffle(seed=seed).map(generate_and_tokenize_prompt)
         val_data = None
+    if diagnostics is not None and val_data is not None:
+        diagnostics.save_validation(val_data)
 
     if not ddp and torch.cuda.device_count() > 1:
         # keeps Trainer from trying its own DataParallelism when more than 1 gpu is available
@@ -267,6 +284,7 @@ def train(
         model=model,
         train_dataset=train_data,
         eval_dataset=val_data,
+        callbacks=callbacks,
         args=transformers.TrainingArguments(
             per_device_train_batch_size=micro_batch_size,
             gradient_accumulation_steps=gradient_accumulation_steps,
@@ -286,9 +304,12 @@ def train(
             output_dir=output_dir,
             save_total_limit=3,
             load_best_model_at_end=True if val_set_size > 0 else False,
+            disable_tqdm=True if local_files_only else None,
             ddp_find_unused_parameters=False if ddp else None,
             group_by_length=group_by_length,
             save_safetensors=False,
+            report_to=report_to,
+            **({'seed': seed, 'data_seed': seed} if seed is not None else {}),
         ),
         optimizer_cls_and_kwargs=(torch.optim.SGD, dict(
             lr=learning_rate,
@@ -301,10 +322,12 @@ def train(
     )
     model.config.use_cache = False
 
-    if torch.__version__ >= '2' and sys.platform != 'win32':
+    # The Trainer already holds the original model. Keep the offline path free of
+    # an unused compiler wrapper that can require extra runtime dependencies.
+    if not local_files_only and torch.__version__ >= '2' and sys.platform != 'win32':
         model = torch.compile(model)
 
-    trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+    trainer.train(resume_from_checkpoint=trainer_checkpoint or resume_from_checkpoint)
 
     if merge:
         model = model.merge_and_unload()

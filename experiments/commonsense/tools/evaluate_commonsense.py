@@ -25,11 +25,14 @@ from transformers import (
 import stella  # noqa: F401
 
 
+BENCHMARKS = ('boolq', 'piqa', 'social_i_qa', 'hellaswag', 'winogrande', 'ARC-Challenge', 'ARC-Easy', 'openbookqa')
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         '--dataset',
-        choices=['boolq', 'piqa', 'social_i_qa', 'hellaswag', 'winogrande', 'ARC-Challenge', 'ARC-Easy', 'openbookqa'],
+        choices=BENCHMARKS,
         required=True,
     )
     parser.add_argument('--model', choices=['LLaMA-7B', 'LLaMA-13B', 'LLaMA2-7B', 'LLaMA3-8B', 'LLaMA3.1-8B'], required=True)
@@ -56,41 +59,6 @@ def main(
 ):
     args = parse_args()
 
-    def evaluate(
-        instructions,
-        input=None,
-        temperature=0.1,
-        top_p=0.75,
-        top_k=40,
-        num_beams=4,
-        max_new_tokens=32,
-        **kwargs,
-    ):
-        prompts = [generate_prompt(instruction, input) for instruction in instructions]
-        inputs = tokenizer(prompts, return_tensors='pt', padding=True)
-        input_ids = inputs['input_ids'].to(device)
-        generation_config = GenerationConfig(
-            temperature=temperature,
-            top_p=top_p,
-            top_k=top_k,
-            num_beams=num_beams,
-            pad_token_id=tokenizer.pad_token_id,
-            **kwargs,
-        )
-        with torch.no_grad():
-            generation_output = model.generate(
-                input_ids=input_ids,
-                generation_config=generation_config,
-                return_dict_in_generate=True,
-                output_scores=True,
-                max_new_tokens=max_new_tokens,
-            )
-        s = generation_output.sequences
-        outputs = tokenizer.batch_decode(s, skip_special_tokens=True)
-        print(f"outputs: {outputs}")
-        outputs = [o.split('### Response:')[-1].strip() for o in outputs]
-        return outputs
-
     save_file = f"{args.output_dir}/{args.model.lower()}-{args.dataset.lower()}-{args.adapter.lower()}.json"
     create_dir(args.output_dir)
 
@@ -107,7 +75,7 @@ def main(
         current += len(batch)
         instructions = [data.get('instruction') for data in batch]
 
-        outputs = evaluate(instructions)
+        outputs = generate_responses(tokenizer, model, instructions, verbose=True)
 
         for data, output in zip(batch, outputs):
             label = data.get('answer')
@@ -134,6 +102,31 @@ def main(
     pbar.close()
     print('\n')
     print('test finished')
+
+
+def generate_responses(tokenizer, model, instructions, *, verbose=False):
+    prompts = [generate_prompt(instruction) for instruction in instructions]
+    inputs = tokenizer(prompts, return_tensors='pt', padding=True)
+    input_ids = inputs['input_ids'].to(device)
+    generation_config = GenerationConfig(
+        temperature=0.1,
+        top_p=0.75,
+        top_k=40,
+        num_beams=4,
+        pad_token_id=tokenizer.pad_token_id,
+    )
+    with torch.no_grad():
+        generation_output = model.generate(
+            input_ids=input_ids,
+            generation_config=generation_config,
+            return_dict_in_generate=True,
+            output_scores=True,
+            max_new_tokens=32,
+        )
+    outputs = tokenizer.batch_decode(generation_output.sequences, skip_special_tokens=True)
+    if verbose:
+        print(f"outputs: {outputs}")
+    return [output.split('### Response:')[-1].strip() for output in outputs]
 
 
 def create_dir(dir_path):
@@ -189,7 +182,7 @@ def create_batch(dataset, batch_size):
     return batches
 
 
-def load_model(args) -> tuple:
+def load_model(args, *, local_files_only=False) -> tuple:
     """
     load tuned model
     Args:
@@ -207,12 +200,12 @@ def load_model(args) -> tuple:
 
     load_8bit = args.load_8bit
     if 'LLaMA' in args.model:
-        if 'Llama-3' in base_model or 'llama3' in base_model:
-            tokenizer = AutoTokenizer.from_pretrained(base_model)
+        if args.model in {'LLaMA3-8B', 'LLaMA3.1-8B'} or 'Llama-3' in base_model or 'llama3' in base_model:
+            tokenizer = AutoTokenizer.from_pretrained(base_model, local_files_only=local_files_only)
         else:
-            tokenizer = LlamaTokenizer.from_pretrained(base_model)
+            tokenizer = LlamaTokenizer.from_pretrained(base_model, local_files_only=local_files_only)
     else:
-        tokenizer = AutoTokenizer.from_pretrained(base_model)
+        tokenizer = AutoTokenizer.from_pretrained(base_model, local_files_only=local_files_only)
     tokenizer.padding_side = 'left'
     tokenizer.pad_token_id = 0  # unk. we want this to be different from the eos token
     if device == 'cuda':
@@ -222,9 +215,13 @@ def load_model(args) -> tuple:
             torch_dtype=torch.bfloat16,
             device_map='auto',
             trust_remote_code=True,
+            local_files_only=local_files_only,
         )  # fix zwq
         if args.adapter != 'Merge':
-            model = PeftModel.from_pretrained(model, lora_weights, torch_dtype=torch.bfloat16, device_map={'': 0})
+            model = PeftModel.from_pretrained(
+                model, lora_weights, torch_dtype=torch.bfloat16, device_map={'': 0},
+                local_files_only=local_files_only,
+            )
             # merge
             model = model.merge_and_unload(progressbar=True)
         model = model.to(torch.bfloat16)
